@@ -71,6 +71,7 @@ const Components = (() => {
         <span class="msg-name">${escHtml(name)}</span>
         <span class="msg-time">${formatTime(msg.ts)}</span>
         <div class="msg-actions">
+          ${opts.rerollable ? `<button class="msg-btn msg-btn-reroll" data-action="reroll" title="Re-roll">⟳</button>` : ''}
           <button class="msg-btn" data-action="copy" title="Copy">⎘</button>
           ${opts.editable ? `<button class="msg-btn" data-action="edit" title="Edit">✎</button>` : ''}
           ${opts.deletable ? `<button class="msg-btn" data-action="delete" title="Delete">✕</button>` : ''}
@@ -351,6 +352,7 @@ const Components = (() => {
       .msg-actions { margin-left: auto; display: flex; gap: 2px; }
       .msg-btn { background: none; border: none; color: var(--text2); cursor: pointer; padding: 6px 8px; border-radius: 6px; font-size: 15px; min-width: 36px; min-height: 36px; display: flex; align-items: center; justify-content: center; }
       .msg-btn:active { background: var(--bg3); color: var(--text); }
+      .msg-btn-reroll:hover, .msg-btn-reroll:active { color: var(--accent); }
       .msg-content { line-height: 1.65; word-break: break-word; }
       .msg-content p { margin: 0 0 8px; }
       .msg-content p:last-child { margin-bottom: 0; }
@@ -393,6 +395,13 @@ const Components = (() => {
       .empty-state .big { font-size: 48px; }
       .empty-state h2 { font-size: 18px; color: var(--text); }
       .msg-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+      .msg-editing .msg-content { display: none; }
+      .msg-editing .msg-images { display: none; }
+      .msg-edit-area { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+      .msg-edit-textarea { width: 100%; min-height: 80px; max-height: 240px; padding: 10px 12px; font-size: 14px; font-family: inherit; line-height: 1.5; resize: vertical; border-radius: 8px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); outline: none; box-sizing: border-box; }
+      .msg-edit-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(124, 106, 247, 0.2); }
+      .msg-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+      .msg-edit-actions .btn { padding: 5px 14px; font-size: 12px; border-radius: 6px; min-height: 32px; }
       .msg-image-wrap { border-radius: 10px; overflow: hidden; border: 1px solid var(--border); max-width: 100%; position: relative; min-height: 120px; }
       .msg-image { display: block; max-width: 100%; height: auto; border-radius: 10px; cursor: pointer; opacity: 0; transition: opacity 0.3s ease; }
       .msg-image.img-loaded { opacity: 1; }
@@ -460,6 +469,7 @@ const Components = (() => {
 
       @media (min-width: 768px) {
         .msg { padding: 12px 16px; }
+        .msg-edit-textarea { font-size: 13px; max-height: 300px; }
         .msg-avatar { font-size: 16px; }
         .msg-name { font-size: 13px; }
         .msg-actions { opacity: 0; transition: opacity 0.15s; }
@@ -500,5 +510,62 @@ const Components = (() => {
     document.head.appendChild(style);
   }
 
-  return { toast, modal, confirm, renderMessage, renderMarkdown, escHtml, modelSelector, chatInputBar, injectStyles, renderThinkingBlock, updateThinkingBlock, addTypingIndicator, removeTypingIndicator, createImageWithLoader, copyMessageContent };
+  function editMessageInPlace(msgEl, msg, onSave) {
+    if (msgEl.classList.contains('msg-editing')) return;
+    msgEl.classList.add('msg-editing');
+
+    const editArea = document.createElement('div');
+    editArea.className = 'msg-edit-area';
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'msg-edit-textarea';
+    textarea.value = msg.content;
+    textarea.rows = Math.min(Math.max(msg.content.split('\n').length, 2), 10);
+
+    const actions = document.createElement('div');
+    actions.className = 'msg-edit-actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'btn btn-primary';
+    saveBtn.textContent = 'Save';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'btn btn-secondary';
+    cancelBtn.textContent = 'Cancel';
+
+    function teardown() {
+      msgEl.classList.remove('msg-editing');
+      editArea.remove();
+    }
+
+    cancelBtn.addEventListener('click', teardown);
+
+    saveBtn.addEventListener('click', () => {
+      const newText = textarea.value.trim();
+      if (!newText) return;
+      teardown();
+      onSave(newText);
+    });
+
+    textarea.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); teardown(); }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        saveBtn.click();
+      }
+    });
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(saveBtn);
+    editArea.appendChild(textarea);
+    editArea.appendChild(actions);
+
+    const contentEl = msgEl.querySelector('.msg-content');
+    contentEl.insertAdjacentElement('afterend', editArea);
+
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  }
+
+  return { toast, modal, confirm, renderMessage, renderMarkdown, escHtml, modelSelector, chatInputBar, injectStyles, renderThinkingBlock, updateThinkingBlock, addTypingIndicator, removeTypingIndicator, createImageWithLoader, copyMessageContent, editMessageInPlace };
 })();

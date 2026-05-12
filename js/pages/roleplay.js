@@ -214,14 +214,22 @@ const RoleplayPage = (() => {
       wrap.innerHTML = `<div class="empty-state">${hint}</div>`;
       return;
     }
-    visible.forEach(msg => {
+    const lastAssistantIdx = visible.reduce((acc, m, i) => m.role === 'assistant' ? i : acc, -1);
+    visible.forEach((msg, idx) => {
+      const isLastAssistant = idx === lastAssistantIdx;
       const el = Components.renderMessage(msg, {
         personaName: persona?.name || 'Assistant',
         personaEmoji: persona?.emoji || '🤖',
+        editable: true,
         deletable: true,
+        rerollable: isLastAssistant,
       });
       el.querySelector('[data-action="delete"]')?.addEventListener('click', () => deleteMessage(msg.id));
       el.querySelector('[data-action="copy"]')?.addEventListener('click', () => Components.copyMessageContent(msg));
+      el.querySelector('[data-action="edit"]')?.addEventListener('click', () => editMessage(el, msg));
+      if (isLastAssistant) {
+        el.querySelector('[data-action="reroll"]')?.addEventListener('click', () => regenerateLastResponse());
+      }
       wrap.appendChild(el);
     });
     wrap.scrollTop = wrap.scrollHeight;
@@ -231,10 +239,6 @@ const RoleplayPage = (() => {
     if (isStreaming || !currentChatId) return;
     const chat = Store.getChat(currentChatId);
     if (!chat) return;
-
-    const provider = Store.getActiveProvider();
-    const settings = Store.getSettings();
-    const model = currentModel || provider.defaultModel;
 
     const persona = currentPersonaId ? Store.getPersonas().find(p => p.id === currentPersonaId) : null;
 
@@ -250,14 +254,40 @@ const RoleplayPage = (() => {
     if (wrap) {
       const emptyState = wrap.querySelector('.empty-state');
       if (emptyState) emptyState.remove();
-      const userEl = Components.renderMessage(userMsg, { deletable: true });
+      const userEl = Components.renderMessage(userMsg, { editable: true, deletable: true });
       userEl.querySelector('[data-action="delete"]')?.addEventListener('click', () => deleteMessage(userMsg.id));
       userEl.querySelector('[data-action="copy"]')?.addEventListener('click', () => Components.copyMessageContent(userMsg));
+      userEl.querySelector('[data-action="edit"]')?.addEventListener('click', () => editMessage(userEl, userMsg));
       wrap.appendChild(userEl);
       wrap.scrollTop = wrap.scrollHeight;
     }
 
+    await _streamResponse(chat);
+  }
+
+  async function regenerateLastResponse() {
+    if (isStreaming || !currentChatId) return;
+    const chat = Store.getChat(currentChatId);
+    if (!chat) return;
+    for (let i = chat.messages.length - 1; i >= 0; i--) {
+      if (chat.messages[i].role === 'assistant') {
+        chat.messages.splice(i, 1);
+        break;
+      }
+    }
+    Store.upsertChat(chat);
+    renderMessages(chat.messages);
+    await _streamResponse(chat);
+  }
+
+  async function _streamResponse(chat) {
+    const provider = Store.getActiveProvider();
+    const settings = Store.getSettings();
+    const model = currentModel || provider.defaultModel;
+    const persona = currentPersonaId ? Store.getPersonas().find(p => p.id === currentPersonaId) : null;
+    const wrap = document.getElementById('rp-messages');
     const inputBar = document.getElementById('rp-input-bar');
+
     abortController = new AbortController();
     isStreaming = true;
     inputBar?.setStreaming(true, () => { abortController?.abort(); });
@@ -347,11 +377,10 @@ const RoleplayPage = (() => {
     const streamingBlock = assistantEl.querySelector('.thinking-streaming');
     if (streamingBlock) streamingBlock.classList.remove('thinking-streaming');
 
-    assistantEl.querySelector('[data-action="copy"]')?.addEventListener('click', () => Components.copyMessageContent(assistantMsg));
-
     chat.messages.push(assistantMsg);
     if (chat.title === 'New Session' && chat.messages.filter(m => m.role !== 'system').length === 2) {
-      chat.title = (persona ? persona.name + ': ' : '') + text.slice(0, 32) + (text.length > 32 ? '…' : '');
+      const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.content || '';
+      chat.title = (persona ? persona.name + ': ' : '') + lastUserText.slice(0, 32) + (lastUserText.length > 32 ? '…' : '');
       const titleInput = document.querySelector('#rp-toolbar .title-input');
       if (titleInput) titleInput.value = chat.title;
     }
@@ -361,6 +390,24 @@ const RoleplayPage = (() => {
     isStreaming = false;
     abortController = null;
     inputBar?.setStreaming(false);
+    renderMessages(chat.messages);
+  }
+
+  function editMessage(msgEl, msg) {
+    if (isStreaming) return;
+    Components.editMessageInPlace(msgEl, msg, (newText) => {
+      if (!currentChatId) return;
+      const chat = Store.getChat(currentChatId);
+      if (!chat) return;
+      const stored = chat.messages.find(m => m.id === msg.id);
+      if (stored) {
+        stored.content = newText;
+        msg.content = newText;
+        Store.upsertChat(chat);
+        const contentEl = msgEl.querySelector('.msg-content');
+        if (contentEl) contentEl.innerHTML = Components.renderMarkdown(newText);
+      }
+    });
   }
 
   function deleteMessage(msgId) {
